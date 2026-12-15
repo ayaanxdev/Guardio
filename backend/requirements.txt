@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+sqlmodel
+apscheduler
+openai
+python-dotenv
+httpx
+python-multipart
+pytest
