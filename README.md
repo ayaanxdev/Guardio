@@ -133,6 +133,18 @@ Guardio/
 
 ---
 
+## Zero-Key Demo Mode
+
+Recruiters and reviewers can try Guardio immediately with **no paid API keys**:
+
+1. Copy `backend/.env.example` to `backend/.env`, leave `GEMINI_API_KEY` and `NVIDIA_API_KEY` blank, and keep `DEMO_MODE=true`.
+2. Start the backend and frontend using the Quickstart commands below.
+3. The top navigation bar displays **`Demo Mode · No API Keys`**, and Guardio runs deterministic local responders for typed chat, one-tap demo chips, ConsentGuard privacy rules, evidence-only Family Q&A (with strict `[Record #id]` citations), sample medicine-strip scans, and the South-Indian multilingual SOS fast-path.
+
+> **Note:** Live microphone transcription (`POST /api/voice/transcribe`) requires `GEMINI_API_KEY`. In Zero-Key Demo Mode, please type or use the one-tap demo chips—Guardio never fabricates fake voice transcripts.
+
+---
+
 ## Quickstart & Verification
 
 ### 1. Environment Configuration
@@ -174,7 +186,7 @@ Open `http://localhost:5173` (or `http://localhost:5173/watch` for standalone We
 
 #### Windows PowerShell
 ```powershell
-# Refresh backend/eval_report.json (17 deterministic checks)
+# Refresh backend/eval_report.json (23 deterministic checks)
 cd backend
 uv run python eval_guardio.py
 
@@ -188,7 +200,7 @@ npm run build
 
 #### macOS / Linux
 ```bash
-# Refresh backend/eval_report.json (17 deterministic checks)
+# Refresh backend/eval_report.json (23 deterministic checks)
 cd backend
 uv run python eval_guardio.py
 

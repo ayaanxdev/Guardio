@@ -25,6 +25,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ViewTab>("Rahul");
   const [watchOpen, setWatchOpen] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [offlineDemoActive, setOfflineDemoActive] = useState(false);
   const [familyStatus, setFamilyStatus] = useState<FamilyStatusResponse | null>(
     null
   );
@@ -75,6 +76,7 @@ export function App() {
           guardioApi.getParentState(),
         ]);
         setApiOnline(healthRes.status === "ok");
+        setOfflineDemoActive(Boolean(healthRes.offline_demo_active));
         setFamilyStatus(statusRes);
         setParentState(parentRes);
       } catch {
@@ -174,6 +176,7 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         apiOnline={apiOnline}
+        offlineDemoActive={offlineDemoActive}
         alertActive={familyStatus?.mode === "alert"}
         onOpenWatchSim={() => setWatchOpen(true)}
         onResetDemo={handleResetDemo}

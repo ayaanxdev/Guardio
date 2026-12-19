@@ -76,6 +76,7 @@ export interface PrivacyRuleItem {
   blocked_person: string;
   topic: string;
   effect: string;
+  expires_at?: string | null;
 }
 
 export interface AuditLogItem {
@@ -135,6 +136,8 @@ export interface MedicineScanResponse {
   status: string;
   answer: string;
   logged: boolean;
+  detected_dosages?: string[];
+  medical_disclaimer?: string;
   provider_used?: string;
   model_used?: string;
   latency_ms?: number;
@@ -143,6 +146,8 @@ export interface MedicineScanResponse {
 export interface HealthCheckResponse {
   status: string;
   service: string;
+  demo_mode?: boolean;
+  offline_demo_active?: boolean;
 }
 
 export interface PipelineModelBreakdown {

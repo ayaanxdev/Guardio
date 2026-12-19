@@ -44,6 +44,7 @@ class ConsentRule(SQLModel, table=True):
     topic: str = Field(index=True)
     effect: str = Field(default="forbid")
     created_at: datetime = Field(default_factory=utc_now)
+    expires_at: Optional[datetime] = Field(default=None)
 
 
 class AuditLog(SQLModel, table=True):
@@ -98,8 +99,17 @@ class TelemetryEvent(SQLModel, table=True):
 
 
 def init_db(target_engine=engine) -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables if they do not exist and apply additive column migrations."""
     SQLModel.metadata.create_all(target_engine)
+    with target_engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(consentrule)").fetchall()
+        }
+        if "expires_at" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE consentrule ADD COLUMN expires_at TIMESTAMP"
+            )
 
 
 def get_session():

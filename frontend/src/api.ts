@@ -219,6 +219,13 @@ export const guardioApi = {
     });
   },
 
+  deletePrivacyRule(ruleId: number): Promise<{ status: string; rule_id: number }> {
+    return requestJson<{ status: string; rule_id: number }>(
+      `/api/parent/privacy-rules/${encodeURIComponent(ruleId)}`,
+      { method: "DELETE" }
+    );
+  },
+
   resetDemo(): Promise<{ status: string; memories: number; reminders: number }> {
     return requestJson("/api/demo/reset", {
       method: "POST",

@@ -6,6 +6,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from sqlmodel import Session, select
 
 from models import Escalation, Reminder, engine, utc_now
+from notifications import notify_telegram_caregivers
 
 CONTACTS: list[str] = ["Rahul", "Priya"]
 ESCALATION_TIMEOUT_SECONDS = 45
@@ -55,6 +56,15 @@ def advance_escalations(
         session.commit()
         for esc in updated:
             session.refresh(esc)
+            if esc.status == "waiting_contact":
+                target = (
+                    CONTACTS[esc.current_contact_index]
+                    if 0 <= esc.current_contact_index < len(CONTACTS)
+                    else "Caregiver"
+                )
+                notify_telegram_caregivers(esc, target)
+            elif esc.status == "failsafe_notify_all":
+                notify_telegram_caregivers(esc, "All Family (Failsafe)")
 
     return updated
 
@@ -99,6 +109,13 @@ def respond_to_escalation(
     session.add(esc)
     session.commit()
     session.refresh(esc)
+    if action == "decline" and esc.status in {"waiting_contact", "failsafe_notify_all"}:
+        target = (
+            CONTACTS[esc.current_contact_index]
+            if esc.status == "waiting_contact" and 0 <= esc.current_contact_index < len(CONTACTS)
+            else "All Family (Failsafe)"
+        )
+        notify_telegram_caregivers(esc, target)
     return esc
 
 

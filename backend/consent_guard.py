@@ -1,5 +1,6 @@
 """Deterministic privacy enforcement before any family query touches data."""
 
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import func
@@ -27,7 +28,18 @@ class ConsentGuard:
             func.lower(ConsentRule.blocked_person).in_([norm_actor, "*", "all"]),
             func.lower(ConsentRule.topic).in_([norm_topic, "*", "all"]),
         )
-        return self.session.exec(stmt).first()
+        now = datetime.now(timezone.utc)
+        for rule in self.session.exec(stmt).all():
+            if rule.expires_at is not None:
+                expires_utc = (
+                    rule.expires_at.replace(tzinfo=timezone.utc)
+                    if rule.expires_at.tzinfo is None
+                    else rule.expires_at.astimezone(timezone.utc)
+                )
+                if expires_utc <= now:
+                    continue
+            return rule
+        return None
 
     def is_allowed(self, actor: str, topic: str) -> bool:
         """Return whether actor may access topic without writing an AuditLog row."""

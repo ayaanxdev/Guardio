@@ -13,6 +13,7 @@ interface TopNavProps {
   activeTab: ViewTab;
   onSelectTab: (tab: ViewTab) => void;
   apiOnline: boolean | null;
+  offlineDemoActive?: boolean;
   alertActive: boolean;
   onOpenWatchSim: () => void;
   onResetDemo: () => void;
@@ -34,6 +35,7 @@ export function TopNav({
   activeTab,
   onSelectTab,
   apiOnline,
+  offlineDemoActive = false,
   alertActive,
   onOpenWatchSim,
   onResetDemo,
@@ -77,6 +79,11 @@ export function TopNav({
                       ? "Backend Offline"
                       : "Checking..."}
                 </span>
+                {offlineDemoActive && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200/90 bg-[#FAF6EE] px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                    Demo Mode · No API Keys
+                  </span>
+                )}
               </div>
               <p className="hidden text-xs text-[#6B655E] sm:block">
                 Quiet elderly care &amp; consent shield

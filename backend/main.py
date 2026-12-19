@@ -29,8 +29,10 @@ from llm_router import (
     LLMUnavailableError,
     ReplyLanguage,
     default_parent_reply,
+    is_demo_mode_enabled,
     resolve_reply_language,
 )
+from notifications import notify_telegram_caregivers
 from models import (
     AuditLog,
     ConsentRule,
@@ -171,9 +173,15 @@ _DISTRESS_PATTERN = re.compile(
     r"can'?t\s+get\s+up|cannot\s+get\s+up|unable\s+to\s+get\s+up|"
     r"khada\s+nahi|khadi\s+nahi|help(?:\s+me)?|bachao|madad|sos|emergency|"
     r"chakkar|dizzy|dizziness|faint(?:ed|ing)?|behosh|"
-    r"chest\s+pain|sa?ns\s+nahi|can'?t\s+breathe"
+    r"chest\s+pain|sa?ns\s+nahi|can'?t\s+breathe|"
+    r"bidde|biddidini|novu|tale\s+suttu|sahaya|elalu\s+aguttilla|"
+    r"vizhundhen|vilundhen|vali|thalai\s+suthal|udhavi|ezhundhirukka\s+mudiyala|"
+    r"padipoyanu|noppi|tala\s+tirugutundi|sahayam|levalekapotunnanu"
     r")\b|"
-    r"(?:गिर\s*गई|गिर\s*गया|फिसल\s*गई|फिसल\s*गया|दर्द|चोट|उठ\s*नहीं|बचाओ|मदद|चक्कर|बेहोश))",
+    r"(?:गिर\s*गई|गिर\s*गया|फिसल\s*गई|फिसल\s*गया|दर्द|चोट|उठ\s*नहीं|बचाओ|मदद|चक्कर|बेहोश|"
+    r"ಬಿದ್ದೆ|ಬಿದ್ದು|ನೋವು|ತಲೆ\s*ಸುತ್ತು|ಸಹಾಯ|ಏಳಲು\s*ಆಗುತ್ತಿಲ್ಲ|"
+    r"விழுந்து|வலி|தலை\s*சுற்றல்|உதவி|எழுந்திருக்க\s*முடியல|"
+    r"పడిపోయాను|నొప్పి|తల\s*తిరుగుతుంది|సహాయం|లేవలేకపోతున్నాను))",
     re.IGNORECASE,
 )
 _NEGATED_DISTRESS_PATTERN = re.compile(
@@ -183,9 +191,15 @@ _NEGATED_DISTRESS_PATTERN = re.compile(
     r"chot\s+nahi|chakkar\s+nahi|no\s+dizziness|not\s+hurt|"
     r"no\s+help\s+needed|don'?t\s+need\s+help|madad\s+nahi|"
     r"i\s+am\s+fine|i'?m\s+fine|main\s+(?:bilkul\s+)?theek\s+(?:hoon|hu|hun)|"
-    r"sab\s+theek"
+    r"sab\s+theek|"
+    r"novu\s+illa|chennagiddene|biddilla|"
+    r"vali\s+illai|nalla\s+irukken|"
+    r"noppi\s+ledu|bagunnanu"
     r")\b|"
-    r"(?:नहीं\s*गिरी|नहीं\s*गिरा|दर्द\s*नहीं|मैं\s*(?:बिल्कुल\s*)?ठीक\s*हूँ))",
+    r"(?:नहीं\s*गिरी|नहीं\s*गिरा|दर्द\s*नहीं|मैं\s*(?:बिल्कुल\s*)?ठीक\s*हूँ|"
+    r"ನೋವು\s*ಇಲ್ಲ|ಚೆನ್ನಾಗಿದ್ದೇನೆ|"
+    r"வலி\s*இல்லை|நல்லா\s*இருக்கேன்|"
+    r"నొప్పి\s*లేదు|బాగున్నాను))",
     re.IGNORECASE,
 )
 
@@ -252,6 +266,13 @@ def _escalate_to_family(
     session.add(Memory(category="health", content=f"SOS Escalation: {clean_reason}"))
     session.commit()
     session.refresh(esc)
+    if esc.status in {"waiting_contact", "failsafe_notify_all"}:
+        target_label = (
+            CONTACTS[esc.current_contact_index]
+            if esc.status == "waiting_contact" and 0 <= esc.current_contact_index < len(CONTACTS)
+            else "All Family (Failsafe)"
+        )
+        notify_telegram_caregivers(esc, target_label)
     return esc
 
 
@@ -337,13 +358,11 @@ _HEALTH_KEYWORD_RE = re.compile(
 _MAX_MEDICINE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 _ALLOWED_MEDICINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _MAX_VOICE_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
-_DEMO_MODE_DISABLED_VALUES = frozenset({"false", "0", "no", "off"})
 
 
 def _require_demo_mode() -> None:
     """Block demo-only endpoints when DEMO_MODE is explicitly disabled."""
-    raw = os.getenv("DEMO_MODE", "true").strip().lower()
-    if raw in _DEMO_MODE_DISABLED_VALUES:
+    if not is_demo_mode_enabled():
         raise HTTPException(
             status_code=403,
             detail="Demo endpoints are disabled (DEMO_MODE=false).",
@@ -540,7 +559,7 @@ def _clean_text_for_tts(text: str) -> str:
 def _normalize_telemetry_provider(provider: str | None) -> str:
     """Normalize provider label into telemetry categories (python | gemini | nvidia | edge_tts)."""
     raw = (provider or "").strip().lower()
-    if raw in {"gemini", "nvidia", "edge_tts", "python"}:
+    if raw in {"gemini", "nvidia", "edge_tts", "python", "demo"}:
         return raw
     if raw in {"deterministic", "consent_guard", "python_sos_fastpath"}:
         return "python"
@@ -670,9 +689,16 @@ def _needs_language_correction(reply: str, target_lang: ReplyLanguage) -> bool:
 
 
 @app.get("/api/health")
-def health_check() -> dict[str, str]:
-    """Liveness check."""
-    return {"status": "ok", "service": "guardio"}
+def health_check(
+    router: LLMRouter = Depends(get_llm_router),
+) -> dict[str, Any]:
+    """Liveness check including Zero-Key Demo Mode status."""
+    return {
+        "status": "ok",
+        "service": "guardio",
+        "demo_mode": is_demo_mode_enabled(),
+        "offline_demo_active": router.is_offline_demo_active(),
+    }
 
 
 @app.post("/api/voice/transcribe")
@@ -1032,6 +1058,37 @@ def add_watch_transcript_turn(
 
 
 _VISION_DISCLAIMER = "Kripya sahi dosage apne doctor se zaroor confirm karein."
+_DOSAGE_RE = re.compile(
+    r"(?<!\w)"
+    r"(\d+(?:\.\d+)?)\s*(mg|mcg|ml|g|iu)"
+    r"(?:\s*/\s*(\d+(?:\.\d+)?)\s*(mg|mcg|ml|g|iu))?"
+    r"(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_dosage_unit(unit: str) -> str:
+    lower = unit.lower()
+    return "IU" if lower == "iu" else lower
+
+
+def _extract_dosages(text: str) -> list[str]:
+    """Extract normalized, deduplicated numeric dosages (e.g. '500 mg', '500 mg/5 ml')."""
+    results: list[str] = []
+    seen: set[str] = set()
+    for match in _DOSAGE_RE.finditer(text or ""):
+        num1, unit1, num2, unit2 = match.groups()
+        u1 = _normalize_dosage_unit(unit1)
+        if num2 and unit2:
+            u2 = _normalize_dosage_unit(unit2)
+            label = f"{num1} {u1}/{num2} {u2}"
+        else:
+            label = f"{num1} {u1}"
+        key = label.lower()
+        if key not in seen:
+            seen.add(key)
+            results.append(label)
+    return results
 
 
 @app.post("/api/vision/medicine")
@@ -1117,10 +1174,13 @@ async def parent_medicine_scan(
         status=vis_status,
         meta={"logged": log_note},
     )
+    detected_dosages = _extract_dosages(answer)
     return {
         "status": "ok",
         "answer": answer,
         "logged": log_note,
+        "detected_dosages": detected_dosages,
+        "medical_disclaimer": _VISION_DISCLAIMER,
         "provider_used": vis_provider,
         "model_used": vis_model,
         "latency_ms": vis_latency_ms,
@@ -1163,6 +1223,7 @@ def parent_state(session: Session = Depends(get_session)) -> dict[str, Any]:
                 "blocked_person": rule.blocked_person,
                 "topic": rule.topic,
                 "effect": rule.effect,
+                "expires_at": rule.expires_at.isoformat() if rule.expires_at else None,
             }
             for rule in rules
         ],
@@ -1179,6 +1240,34 @@ def parent_state(session: Session = Depends(get_session)) -> dict[str, Any]:
             for log in logs
         ],
     }
+
+
+@app.delete("/api/parent/privacy-rules/{rule_id}")
+def delete_privacy_rule(
+    rule_id: int,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
+    """Revoke a ConsentRule by ID and record an AuditLog entry."""
+    rule = session.get(ConsentRule, rule_id)
+    if rule is None:
+        raise HTTPException(
+            status_code=404, detail=f"Privacy rule #{rule_id} not found."
+        )
+
+    audit = AuditLog(
+        actor="Amma",
+        action="revoke_privacy_rule",
+        topic=rule.topic,
+        allowed=True,
+        reason=(
+            f"Amma revoked ConsentRule #{rule.id} blocking "
+            f"{rule.blocked_person} from '{rule.topic}'."
+        ),
+    )
+    session.delete(rule)
+    session.add(audit)
+    session.commit()
+    return {"status": "deleted", "rule_id": rule_id}
 
 
 @app.post("/api/family/ask")

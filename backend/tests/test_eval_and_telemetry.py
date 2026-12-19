@@ -118,13 +118,13 @@ def test_telemetry_logging_and_eval_summary(
     assert summary["audit_stats"]["blocked_count"] == 1
     assert summary["audit_stats"]["block_rate_pct"] == 50.0
     assert summary["eval_report"]["passed_cases"] == summary["eval_report"]["total_cases"]
-    assert summary["eval_report"]["total_cases"] == 17
+    assert summary["eval_report"]["total_cases"] == 23
 
 
 def test_eval_run_suite_endpoint() -> None:
     """Verify POST /api/eval/run-suite runs offline suites and returns passing report."""
     report = main_module.eval_run_suite()
-    assert report["total_cases"] == 17
-    assert report["passed_cases"] == 17
+    assert report["total_cases"] == 23
+    assert report["passed_cases"] == 23
     assert report["failed_cases"] == 0
     assert len(report["suites"]) == 3

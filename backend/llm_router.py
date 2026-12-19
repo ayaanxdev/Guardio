@@ -29,6 +29,12 @@ VISION_MAX_TOKENS = 750
 HYDROGEN_VISION_MAX_TOKENS = 1024
 QA_MAX_TOKENS = 180
 STT_MAX_TOKENS = 120
+DEMO_MODE_DISABLED_VALUES = frozenset({"false", "0", "no", "off"})
+
+
+def is_demo_mode_enabled() -> bool:
+    """Return True unless DEMO_MODE is explicitly disabled via environment variable."""
+    return os.getenv("DEMO_MODE", "true").strip().lower() not in DEMO_MODE_DISABLED_VALUES
 
 ReplyLanguage = Literal["hindi", "hinglish", "english"]
 
@@ -361,6 +367,121 @@ class LLMRouter:
             and type(self)._chat_gemini is LLMRouter._chat_gemini
         )
 
+    def is_offline_demo_active(self) -> bool:
+        """Return True when DEMO_MODE is enabled, no API keys exist, and _chat is not overridden."""
+        return (
+            is_demo_mode_enabled()
+            and not self.gemini_api_key
+            and not self.api_key
+            and type(self)._chat is LLMRouter._chat
+            and "_chat" not in self.__dict__
+            and type(self)._chat_gemini is LLMRouter._chat_gemini
+        )
+
+    def _offline_demo_parent_turn(
+        self, message: str, target_lang: ReplyLanguage, started: float
+    ) -> dict[str, Any]:
+        msg_lower = message.lower()
+        tool_calls: list[dict[str, Any]] = []
+
+        if any(
+            kw in msg_lower
+            for kw in (
+                "mat batana",
+                "mat batao",
+                "hide",
+                "private",
+                "don't tell",
+                "do not tell",
+                "priya",
+            )
+        ):
+            blocked = "Rahul" if ("rahul" in msg_lower and "priya" not in msg_lower) else "Priya"
+            topic = (
+                "reminders"
+                if any(w in msg_lower for w in ("remind", "yaad"))
+                else "mood"
+                if "mood" in msg_lower
+                else "health"
+            )
+            args = {"blocked_person": blocked, "topic": topic}
+            tool_calls.append(
+                {
+                    "id": "demo-call-1",
+                    "name": "set_privacy_rule",
+                    "arguments": args,
+                    "raw_arguments": json.dumps(args, ensure_ascii=False),
+                }
+            )
+            reply = (
+                f"Ji Amma, maine {blocked} ke liye '{topic}' privacy rule set kar diya hai."
+                if target_lang == "english"
+                else f"जी अम्मा, मैंने {blocked} के लिए {topic} privacy rule लगा दिया है।"
+            )
+        elif any(kw in msg_lower for kw in ("remind", "yaad dila", "dawai", "tablet", "goli")):
+            args = {"text": message.strip()}
+            tool_calls.append(
+                {
+                    "id": "demo-call-1",
+                    "name": "create_reminder",
+                    "arguments": args,
+                    "raw_arguments": json.dumps(args, ensure_ascii=False),
+                }
+            )
+            reply = (
+                "Okay Amma, I have saved that reminder for you."
+                if target_lang == "english"
+                else "जी अम्मा, मैंने आपका reminder save कर लिया है।"
+            )
+        elif any(
+            kw in msg_lower
+            for kw in ("theek hoon", "theek hu", "okay", "fine", "ठीक हूँ", "सब ठीक")
+        ):
+            args = {"status": "okay", "note": message.strip()}
+            tool_calls.append(
+                {
+                    "id": "demo-call-1",
+                    "name": "confirm_wellbeing",
+                    "arguments": args,
+                    "raw_arguments": json.dumps(args, ensure_ascii=False),
+                }
+            )
+            reply = (
+                "Glad you are feeling okay, Amma. I am right here if you need me."
+                if target_lang == "english"
+                else "यह सुनकर अच्छा लगा अम्मा कि आप ठीक हैं। मैं यहीं हूँ।"
+            )
+        elif any(
+            kw in msg_lower
+            for kw in ("bp", "sugar", "thakaan", "thakan", "tired", "fatigue")
+        ):
+            args = {"category": "health", "content": message.strip()}
+            tool_calls.append(
+                {
+                    "id": "demo-call-1",
+                    "name": "log_health_note",
+                    "arguments": args,
+                    "raw_arguments": json.dumps(args, ensure_ascii=False),
+                }
+            )
+            reply = (
+                "Noted, Amma. I have logged this health note safely."
+                if target_lang == "english"
+                else "जी अम्मा, मैंने आपकी यह health note सुरक्षित रख ली है।"
+            )
+        else:
+            reply = default_parent_reply(target_lang)
+
+        return {
+            "status": "ok",
+            "reply": reply,
+            "tool_calls": tool_calls,
+            "target_language": target_lang,
+            "provider_used": "demo",
+            "model_used": "offline_demo_responder",
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+
     def _is_gemini_available(self) -> bool:
         return (
             bool(self.gemini_api_key)
@@ -469,11 +590,14 @@ class LLMRouter:
         detected_language: str | None = None,
     ) -> dict[str, Any]:
         """Run a multilingual parent turn using Gemini Flash-Lite primary with NVIDIA Nemotron fallback."""
+        started = time.perf_counter()
         target_lang = resolve_reply_language(
             message,
             language_mode=language_mode,
             detected_language=detected_language,
         )
+        if self.is_offline_demo_active():
+            return self._offline_demo_parent_turn(message, target_lang, started)
         language_rule = build_reply_language_rule(target_lang)
         messages = self._build_parent_messages(message, history, language_rule)
 
@@ -526,6 +650,8 @@ class LLMRouter:
         target_lang: ReplyLanguage,
     ) -> str:
         """Generate a warm post-tool reply with strict [REPLY LANGUAGE RULE] right after tool results."""
+        if self.is_offline_demo_active():
+            return assistant_content.strip() or default_parent_reply(target_lang)
         language_rule = build_reply_language_rule(target_lang)
         messages = self._build_parent_messages(message, history, language_rule)
         messages.append(
@@ -605,47 +731,62 @@ class LLMRouter:
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
             }
 
-        normalized_provider = (provider or "").strip().lower()
-        if normalized_provider == "nvidia":
-            preferred: Literal["gemini", "nvidia"] = "nvidia"
-        elif normalized_provider == "gemini":
-            preferred = "gemini"
+        if self.is_offline_demo_active():
+            snippets = [
+                f"{str(r.get('content', '')).strip()} [Record #{r['id']}]"
+                for r in records
+                if r.get("id") is not None
+            ]
+            answer = (
+                f"Demo Mode summary for {asker}: " + " ".join(snippets[:4])
+                if snippets
+                else "Is topic par abhi koi record uplabdh nahi hai."
+            )
+            provider_used = "demo"
+            model_used = "offline_demo_responder"
+            latency_ms = round((time.perf_counter() - started) * 1000, 1)
         else:
-            preferred = "gemini" if self._is_gemini_available() else "nvidia"
+            normalized_provider = (provider or "").strip().lower()
+            if normalized_provider == "nvidia":
+                preferred: Literal["gemini", "nvidia"] = "nvidia"
+            elif normalized_provider == "gemini":
+                preferred = "gemini"
+            else:
+                preferred = "gemini" if self._is_gemini_available() else "nvidia"
 
-        evidence_text = json.dumps(records, ensure_ascii=False)
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are Guardio's family evidence assistant. Answer ONLY using the "
-                    "provided JSON records. Do NOT guess or invent any fact outside these "
-                    "records. If the records do not answer the question, say so plainly. "
-                    "Cite every record ID you relied on using the exact format [Record #id] "
-                    "(for example, [Record #1])."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Asker: {asker}\n"
-                    f"Question: {question}\n"
-                    f"Approved Records: {evidence_text}"
-                ),
-            },
-        ]
-        response, provider_used, model_used, latency_ms = self._chat_tiered(
-            gemini_model=self.gemini_qa_model,
-            nvidia_model=self.judge_model,
-            messages=messages,
-            prefer_provider=preferred,
-            use_nvidia_fast_flags=True,
-            nvidia_default_max_tokens=QA_MAX_TOKENS,
-            gemini_reasoning_effort="minimal",
-            temperature=0.0,
-            max_tokens=QA_MAX_TOKENS,
-        )
-        answer = (response.choices[0].message.content or "").strip()
+            evidence_text = json.dumps(records, ensure_ascii=False)
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are Guardio's family evidence assistant. Answer ONLY using the "
+                        "provided JSON records. Do NOT guess or invent any fact outside these "
+                        "records. If the records do not answer the question, say so plainly. "
+                        "Cite every record ID you relied on using the exact format [Record #id] "
+                        "(for example, [Record #1])."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Asker: {asker}\n"
+                        f"Question: {question}\n"
+                        f"Approved Records: {evidence_text}"
+                    ),
+                },
+            ]
+            response, provider_used, model_used, latency_ms = self._chat_tiered(
+                gemini_model=self.gemini_qa_model,
+                nvidia_model=self.judge_model,
+                messages=messages,
+                prefer_provider=preferred,
+                use_nvidia_fast_flags=True,
+                nvidia_default_max_tokens=QA_MAX_TOKENS,
+                gemini_reasoning_effort="minimal",
+                temperature=0.0,
+                max_tokens=QA_MAX_TOKENS,
+            )
+            answer = (response.choices[0].message.content or "").strip()
         approved_ids = {int(r["id"]) for r in records if r.get("id") is not None}
         cited_ids: list[int] = []
         seen_ids: set[int] = set()
@@ -667,6 +808,17 @@ class LLMRouter:
         self, incident_type: str, recent_memories: list[dict[str, Any]]
     ) -> dict[str, Any]:
         """Evaluate an alert using JUDGE_MODEL and generate check-in + family summary."""
+        if self.is_offline_demo_active():
+            default_severity = "high" if incident_type == "fall" else "medium"
+            return {
+                "status": "ok",
+                "severity": default_severity,
+                "check_in_prompt": "Amma, kya aap theek hain? Agar madad chahiye toh bas bataiye.",
+                "family_summary": (
+                    f"Demo Mode: '{incident_type}' event detected ({default_severity} severity); "
+                    "checking in with Amma first."
+                ),
+            }
         response = self._chat(
             model=self.judge_model,
             messages=[
@@ -730,6 +882,11 @@ class LLMRouter:
         language_mode: str = "auto",
     ) -> dict[str, Any]:
         """Transcribe a WAV audio clip cleanly using GEMINI_FAST_MODEL input_audio."""
+        if self.is_offline_demo_active():
+            raise LLMUnavailableError(
+                "Voice STT requires GEMINI_API_KEY. In Zero-Key Demo Mode, please type "
+                "or use the one-tap demo chips."
+            )
         started = time.perf_counter()
         mode = (language_mode or "auto").strip().lower()
         lang_hint = (
@@ -803,6 +960,17 @@ class LLMRouter:
     ) -> dict[str, Any]:
         """Read a medicine strip photo using GEMINI_FAST_MODEL with empty-reply retry & NVIDIA fallback."""
         started = time.perf_counter()
+        if self.is_offline_demo_active():
+            return {
+                "status": "ok",
+                "answer": (
+                    "Demo Scan: Amlodipine 5 mg aur Metformin 500 mg strip dikh rahi hai. "
+                    "Kripya sahi dosage apne doctor se zaroor confirm karein."
+                ),
+                "provider_used": "demo",
+                "model_used": "offline_demo_responder",
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
         user_prompt = question or "Yeh dawai kya hai aur ise kis cheez ke liye use karte hain?"
         data_uri = f"data:{mime_type};base64,{image_base64}"
 

@@ -296,6 +296,36 @@ def _suite_b_sos_fast_path() -> list[dict[str, Any]]:
             "Negated English pain does NOT trigger SOS",
             lambda: check_sos_negative("No pain, I am fine"),
         ),
+        (
+            "B7",
+            "Kannada fall & pain triggers SOS",
+            lambda: check_sos_positive("ನಾನು ಬಿದ್ದೆ, ನನಗೆ ನೋವು ಇದೆ, ಸಹಾಯ ಮಾಡಿ", "english"),
+        ),
+        (
+            "B8",
+            "Negated Kannada pain does NOT trigger SOS",
+            lambda: check_sos_negative("ನೋವು ಇಲ್ಲ, ಚೆನ್ನಾಗಿದ್ದೇನೆ"),
+        ),
+        (
+            "B9",
+            "Tamil fall & pain triggers SOS",
+            lambda: check_sos_positive("நான் விழுந்து விட்டேன், வலி உள்ளது, உதவி", "english"),
+        ),
+        (
+            "B10",
+            "Negated Tamil pain does NOT trigger SOS",
+            lambda: check_sos_negative("வலி இல்லை, நல்லா இருக்கேன்"),
+        ),
+        (
+            "B11",
+            "Telugu fall & pain triggers SOS",
+            lambda: check_sos_positive("నేను పడిపోయాను, నొప్పి ఉంది, సహాయం కావాలి", "english"),
+        ),
+        (
+            "B12",
+            "Negated Telugu pain does NOT trigger SOS",
+            lambda: check_sos_negative("నొప్పి లేదు, బాగున్నాను"),
+        ),
     ]
     for cid, title, fn in specs:
         cases.append(_run_case(cid, suite, title, fn))
