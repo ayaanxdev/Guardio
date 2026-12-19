@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { guardioApi } from "../api";
-import { startMicCapture, type ActiveMicSession } from "../audio/micRecorder";
+import { whisperClient } from "../audio/whisperClient";
 import {
-  whisperClient,
-  type WhisperLanguageHint,
-  type WhisperModelState,
-} from "../audio/whisperClient";
+  useVoiceCapture,
+  type VoiceTranscriptionResult,
+} from "./useVoiceCapture";
+import { useVoicePlayback } from "./useVoicePlayback";
 import type {
   FamilyStatusResponse,
   ParentToolAction,
@@ -37,9 +37,6 @@ export const CHECKIN_GREETING =
   "नमस्ते अम्मा, आप कैसी हैं आज? आपने सुबह की दवाई ले ली?";
 export const SOS_PROMPT = "Amma, are you okay? Can you get up?";
 
-const SILENT_WAV_DATA_URI =
-  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-
 function getCheckinGreeting(language: WatchLanguage): string {
   if (language === "hinglish") {
     return "नमस्ते अम्मा, आप कैसी हैं आज? आपने सुबह की BP tablet ले ली?";
@@ -52,54 +49,6 @@ function getSosPrompt(language: WatchLanguage): string {
     return "अम्मा, क्या आप ठीक हैं? क्या आप आराम से उठ सकती हैं?";
   }
   return SOS_PROMPT;
-}
-
-function selectPreferredVoice(
-  voices: SpeechSynthesisVoice[],
-  lang: WatchLanguage,
-  text: string
-): { voice: SpeechSynthesisVoice | null; targetLang: string } {
-  const hasDevanagari = /[\u0900-\u097F]/.test(text);
-  const effectiveLang: "en-IN" | "hi-IN" =
-    lang === "hindi" || lang === "hinglish" || hasDevanagari ? "hi-IN" : "en-IN";
-
-  if (voices.length === 0) {
-    return { voice: null, targetLang: effectiveLang };
-  }
-
-  const lower = (v: SpeechSynthesisVoice) => v.lang.toLowerCase();
-
-  if (effectiveLang === "hi-IN") {
-    const voice =
-      voices.find((v) => lower(v) === "hi-in") ??
-      voices.find((v) => lower(v).startsWith("hi")) ??
-      voices.find((v) => lower(v) === "en-in") ??
-      voices.find((v) => lower(v).startsWith("en")) ??
-      null;
-    return { voice, targetLang: "hi-IN" };
-  }
-
-  const voice =
-    voices.find((v) => lower(v) === "en-in") ??
-    voices.find((v) => lower(v).startsWith("en-in")) ??
-    voices.find((v) => lower(v).startsWith("en")) ??
-    voices.find((v) => lower(v) === "hi-in") ??
-    null;
-  return { voice, targetLang: "en-IN" };
-}
-
-function toWhisperLang(language: WatchLanguage): WhisperLanguageHint {
-  return language;
-}
-
-function toTtsLangHint(
-  language: WatchLanguage,
-  text: string
-): "auto" | "en" | "hi" {
-  if (language === "hindi" || /[\u0900-\u097F]/.test(text)) {
-    return "hi";
-  }
-  return "auto";
 }
 
 interface UseWatchVoiceOptions {
@@ -115,35 +64,25 @@ export function useWatchVoice({
   onRefreshAll,
   resetEpoch = 0,
 }: UseWatchVoiceOptions) {
+  const playback = useVoicePlayback();
+  const capture = useVoiceCapture();
+
   const [orbState, setOrbState] = useState<WatchOrbState>("idle");
   const [watchMode, setWatchMode] = useState<WatchMode>("idle");
   const [loopActive, setLoopActive] = useState(false);
   const [language, setLanguage] = useState<WatchLanguage>("auto");
   const [muted, setMuted] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [watchHistory, setWatchHistory] = useState<WatchMessage[]>([]);
   const [lastCaption, setLastCaption] = useState<WatchTurnCaption | null>(null);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [modelState, setModelState] = useState<WhisperModelState>(() =>
-    whisperClient.getState()
-  );
 
-  const micSessionRef = useRef<ActiveMicSession | null>(null);
   const loopSessionRef = useRef(0);
   const loopActiveRef = useRef(false);
   const watchModeRef = useRef<WatchMode>("idle");
   const languageRef = useRef<WatchLanguage>(language);
   const mutedRef = useRef<boolean>(muted);
-  const voicesRef = useRef<SpeechSynthesisVoice[]>(voices);
   const historyRef = useRef<WatchMessage[]>(watchHistory);
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const activeTtsResolveRef = useRef<(() => void) | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUnlockedRef = useRef(false);
-  const activeObjectUrlRef = useRef<string | null>(null);
-  const activeSpeakAbortRef = useRef<AbortController | null>(null);
   const emptyRetryCountRef = useRef(0);
   const spokenEscalationIdsRef = useRef<Set<number>>(new Set());
 
@@ -151,119 +90,40 @@ export function useWatchVoice({
   watchModeRef.current = watchMode;
   languageRef.current = language;
   mutedRef.current = muted;
-  voicesRef.current = voices;
   historyRef.current = watchHistory;
 
-  const getAudioElement = useCallback((): HTMLAudioElement | null => {
-    if (typeof window === "undefined") return null;
-    if (!audioRef.current) {
-      const audio = new Audio();
-      audio.preload = "auto";
-      audioRef.current = audio;
-    }
-    return audioRef.current;
-  }, []);
+  const { speak: playbackSpeak, stop: playbackStop, unlock: playbackUnlock } =
+    playback;
+  const {
+    phase: capturePhase,
+    micLevel,
+    modelState,
+    start: captureStart,
+    stopAndTranscribe: captureStopAndTranscribe,
+    cancel: captureCancel,
+  } = capture;
 
-  const unlockAudioElement = useCallback(() => {
-    if (typeof window === "undefined" || audioUnlockedRef.current) return;
-    const audio = getAudioElement();
-    if (!audio) return;
-    try {
-      audio.muted = true;
-      audio.src = SILENT_WAV_DATA_URI;
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.then === "function") {
-        void playPromise
-          .then(() => {
-            audioUnlockedRef.current = true;
-            if (
-              !activeObjectUrlRef.current &&
-              audio.src.startsWith("data:audio/wav")
-            ) {
-              audio.pause();
-              audio.removeAttribute("src");
-            }
-            audio.muted = false;
-          })
-          .catch(() => {
-            audio.muted = false;
-          });
-      } else {
-        audioUnlockedRef.current = true;
-        audio.muted = false;
-      }
-    } catch {
-      audio.muted = false;
-    }
-  }, [getAudioElement]);
-
-  const revokeActiveAudioUrl = useCallback(() => {
-    if (activeObjectUrlRef.current) {
-      URL.revokeObjectURL(activeObjectUrlRef.current);
-      activeObjectUrlRef.current = null;
-    }
-  }, []);
-
+  // Keep orbState aligned with shared capture hook phases without clobbering thinking/speaking.
   useEffect(() => {
-    return whisperClient.subscribe(setModelState);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const loadVoices = () => {
-      setVoices(window.speechSynthesis.getVoices());
-    };
-    loadVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
-    return () => {
-      window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-    };
-  }, []);
+    if (capturePhase === "listening") {
+      setOrbState("listening");
+    } else if (capturePhase === "transcribing") {
+      setOrbState("transcribing");
+    }
+  }, [capturePhase]);
 
   const stopSpeaking = useCallback(() => {
-    if (activeSpeakAbortRef.current) {
-      activeSpeakAbortRef.current.abort();
-      activeSpeakAbortRef.current = null;
-    }
-    const audio = audioRef.current;
-    if (audio) {
-      audio.onended = null;
-      audio.onerror = null;
-      audio.onloadedmetadata = null;
-      audio.pause();
-      try {
-        audio.currentTime = 0;
-      } catch {
-        // ignore if no media loaded
-      }
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    revokeActiveAudioUrl();
-
-    activeUtteranceRef.current = null;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    if (activeTtsResolveRef.current) {
-      const resolve = activeTtsResolveRef.current;
-      activeTtsResolveRef.current = null;
-      resolve();
-    }
+    playbackStop();
     setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-  }, [revokeActiveAudioUrl]);
+  }, [playbackStop]);
 
   const cancelAllMedia = useCallback(() => {
     loopSessionRef.current += 1;
-    if (micSessionRef.current) {
-      micSessionRef.current.cancel();
-      micSessionRef.current = null;
-    }
+    captureCancel();
     stopSpeaking();
-    setMicLevel(0);
     setLoopActive(false);
     loopActiveRef.current = false;
-  }, [stopSpeaking]);
+  }, [captureCancel, stopSpeaking]);
 
   useEffect(() => {
     if (!active) {
@@ -293,228 +153,32 @@ export function useWatchVoice({
     spokenEscalationIdsRef.current.clear();
   }, [resetEpoch, cancelAllMedia]);
 
-  const speakWithBrowserFallback = useCallback(
-    (clean: string, sessionId: number): Promise<void> => {
-      if (
-        mutedRef.current ||
-        loopSessionRef.current !== sessionId ||
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window)
-      ) {
-        if (loopSessionRef.current === sessionId) {
-          setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-        }
-        return Promise.resolve();
-      }
-
-      window.speechSynthesis.cancel();
-      return new Promise((resolve) => {
-        let finished = false;
-        const finish = () => {
-          if (finished) return;
-          finished = true;
-          window.clearTimeout(safetyTimer);
-          if (activeUtteranceRef.current === utterance) {
-            activeUtteranceRef.current = null;
-          }
-          if (activeTtsResolveRef.current === finish) {
-            activeTtsResolveRef.current = null;
-          }
-          if (loopSessionRef.current === sessionId) {
-            setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-          }
-          resolve();
-        };
-
-        const utterance = new SpeechSynthesisUtterance(clean);
-        const { voice, targetLang } = selectPreferredVoice(
-          voicesRef.current,
-          languageRef.current,
-          clean
-        );
-        if (voice) {
-          utterance.voice = voice;
-          utterance.lang = voice.lang;
-        } else {
-          utterance.lang = targetLang;
-        }
-        utterance.rate = 0.94;
-        utterance.pitch = 1.0;
-
-        const safetyMs = Math.max(4500, Math.min(18000, clean.length * 120));
-        const safetyTimer = window.setTimeout(finish, safetyMs);
-
-        utterance.onstart = () => {
-          if (loopSessionRef.current === sessionId) {
-            setOrbState("speaking");
-          }
-        };
-        utterance.onend = finish;
-        utterance.onerror = finish;
-
-        activeUtteranceRef.current = utterance;
-        activeTtsResolveRef.current = finish;
-        setOrbState("speaking");
-        window.speechSynthesis.speak(utterance);
-      });
-    },
-    []
-  );
-
   const speakTextAsync = useCallback(
     async (text: string, sessionId: number): Promise<void> => {
       const clean = text.trim();
-      if (!clean || loopSessionRef.current !== sessionId) {
-        return;
-      }
+      if (!clean || loopSessionRef.current !== sessionId) return;
 
-      if (mutedRef.current || typeof window === "undefined") {
-        setOrbState("speaking");
-        await new Promise<void>((resolve) => {
-          window.setTimeout(() => {
-            if (loopSessionRef.current === sessionId) {
-              setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-            }
-            resolve();
-          }, 350);
-        });
-        return;
-      }
-
-      // Cancel any in-flight TTS request or active audio before starting this utterance.
-      if (activeSpeakAbortRef.current) {
-        activeSpeakAbortRef.current.abort();
-        activeSpeakAbortRef.current = null;
-      }
-      if (activeTtsResolveRef.current) {
-        const prevResolve = activeTtsResolveRef.current;
-        activeTtsResolveRef.current = null;
-        prevResolve();
-      }
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-
-      const audio = getAudioElement();
-      if (!audio) {
-        await speakWithBrowserFallback(clean, sessionId);
-        return;
-      }
-
-      const abortController = new AbortController();
-      activeSpeakAbortRef.current = abortController;
       setOrbState("speaking");
-
-      let mp3Blob: Blob;
-      try {
-        mp3Blob = await guardioApi.speakVoice(
-          clean,
-          toTtsLangHint(languageRef.current, clean),
-          abortController.signal
-        );
-      } catch (err) {
-        if (activeSpeakAbortRef.current === abortController) {
-          activeSpeakAbortRef.current = null;
-        }
-        if (
-          abortController.signal.aborted ||
-          (err instanceof DOMException && err.name === "AbortError") ||
-          loopSessionRef.current !== sessionId ||
-          mutedRef.current
-        ) {
-          if (loopSessionRef.current === sessionId) {
-            setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-          }
-          return;
-        }
-        await speakWithBrowserFallback(clean, sessionId);
-        return;
-      }
-
-      if (activeSpeakAbortRef.current === abortController) {
-        activeSpeakAbortRef.current = null;
-      }
-      if (loopSessionRef.current !== sessionId || mutedRef.current) {
-        if (loopSessionRef.current === sessionId) {
-          setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-        }
-        return;
-      }
-
-      const objectUrl = URL.createObjectURL(mp3Blob);
-      revokeActiveAudioUrl();
-      activeObjectUrlRef.current = objectUrl;
-
-      await new Promise<void>((resolve) => {
-        let finished = false;
-        let safetyTimer = window.setTimeout(
-          () => finish(false),
-          Math.max(15000, clean.length * 220)
-        );
-
-        const finish = (failed: boolean) => {
-          if (finished) return;
-          finished = true;
-          window.clearTimeout(safetyTimer);
-          audio.onended = null;
-          audio.onerror = null;
-          audio.onloadedmetadata = null;
-          if (activeTtsResolveRef.current === resolveStop) {
-            activeTtsResolveRef.current = null;
-          }
-          if (activeObjectUrlRef.current === objectUrl) {
-            revokeActiveAudioUrl();
-          } else {
-            URL.revokeObjectURL(objectUrl);
-          }
-
-          if (
-            failed &&
-            loopSessionRef.current === sessionId &&
-            !mutedRef.current
-          ) {
-            void speakWithBrowserFallback(clean, sessionId).then(resolve);
-            return;
-          }
-
-          if (loopSessionRef.current === sessionId) {
-            setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
-          }
-          resolve();
-        };
-
-        const resolveStop = () => finish(false);
-        activeTtsResolveRef.current = resolveStop;
-
-        audio.onloadedmetadata = () => {
-          if (Number.isFinite(audio.duration) && audio.duration > 0) {
-            window.clearTimeout(safetyTimer);
-            safetyTimer = window.setTimeout(
-              () => finish(false),
-              Math.ceil(audio.duration * 1000) + 4000
-            );
-          }
-        };
-        audio.onended = () => finish(false);
-        audio.onerror = () => finish(true);
-
-        audio.muted = false;
-        audio.volume = 1;
-        audio.src = objectUrl;
-        const playResult = audio.play();
-        if (playResult && typeof playResult.catch === "function") {
-          void playResult.catch(() => finish(true));
-        }
+      await playbackSpeak(clean, "watch", {
+        language: languageRef.current,
+        muted: mutedRef.current,
+        mutedHoldMs: 350,
       });
+
+      if (loopSessionRef.current === sessionId) {
+        setOrbState((prev) => (prev === "speaking" ? "idle" : prev));
+      }
     },
-    [getAudioElement, revokeActiveAudioUrl, speakWithBrowserFallback]
+    [playbackSpeak]
   );
 
   // Sync latest backend transcript caption if watch hasn't had a local caption yet
   useEffect(() => {
     const turns: WatchTurnItem[] = familyStatus?.watch_transcript ?? [];
     if (turns.length === 0 || lastCaption !== null) return;
-    const lastGuardio = [...turns].reverse().find((t) => t.speaker === "Guardio");
+    const lastGuardio = [...turns]
+      .reverse()
+      .find((t) => t.speaker === "Guardio");
     const lastAmma = [...turns].reverse().find((t) => t.speaker === "Amma");
     if (lastGuardio) {
       setLastCaption({
@@ -547,69 +211,32 @@ export function useWatchVoice({
     ((sessionId: number, mode: WatchMode) => Promise<void>) | null
   >(null);
 
-  const handleCapturedAudio = useCallback(
+  const handleTranscribed = useCallback(
     async (
-      audio: Float32Array,
+      transcription: VoiceTranscriptionResult,
       sessionId: number,
       mode: WatchMode
     ): Promise<void> => {
       if (loopSessionRef.current !== sessionId) return;
 
-      if (audio.length < 1600) {
-        if (loopActiveRef.current && emptyRetryCountRef.current < 2) {
-          emptyRetryCountRef.current += 1;
-          setVoiceHint("Didn't catch that — listening again...");
-          await beginListeningRef.current?.(sessionId, mode);
-          return;
-        }
-        setOrbState("idle");
-        setLoopActive(false);
-        loopActiveRef.current = false;
-        setVoiceHint("No speech captured — tap the mic orb to talk.");
-        return;
-      }
+      const trimmed = transcription.text.trim();
+      emptyRetryCountRef.current = 0;
+      setOrbState("thinking");
+      setError(null);
 
-      setOrbState("transcribing");
-      setVoiceHint(null);
+      const source =
+        mode === "checkin"
+          ? "watch_checkin"
+          : mode === "sos"
+            ? "watch_sos"
+            : "watch";
+
+      const recentHistory = historyRef.current.slice(-8).map((item) => ({
+        role: item.role,
+        content: item.content,
+      }));
 
       try {
-        const transcription = await whisperClient.transcribe(
-          audio,
-          toWhisperLang(languageRef.current)
-        );
-        if (loopSessionRef.current !== sessionId) return;
-
-        const trimmed = transcription.text.trim();
-        if (!trimmed) {
-          if (loopActiveRef.current && emptyRetryCountRef.current < 2) {
-            emptyRetryCountRef.current += 1;
-            setVoiceHint("Could not hear clearly — listening again...");
-            await beginListeningRef.current?.(sessionId, mode);
-            return;
-          }
-          setOrbState("idle");
-          setLoopActive(false);
-          loopActiveRef.current = false;
-          setVoiceHint("No clear speech heard — tap the mic orb or type below.");
-          return;
-        }
-
-        emptyRetryCountRef.current = 0;
-        setOrbState("thinking");
-        setError(null);
-
-        const source =
-          mode === "checkin"
-            ? "watch_checkin"
-            : mode === "sos"
-              ? "watch_sos"
-              : "watch";
-
-        const recentHistory = historyRef.current.slice(-8).map((item) => ({
-          role: item.role,
-          content: item.content,
-        }));
-
         const res = await guardioApi.sendParentTurn(
           trimmed,
           recentHistory,
@@ -692,87 +319,72 @@ export function useWatchVoice({
   const beginListening = useCallback(
     async (sessionId: number, mode: WatchMode): Promise<void> => {
       if (loopSessionRef.current !== sessionId) return;
-
-      if (micSessionRef.current) {
-        micSessionRef.current.cancel();
-        micSessionRef.current = null;
-      }
-
       setVoiceHint(null);
       setError(null);
-      setOrbState("listening");
 
-      // Ensure server-side Gemini STT client is ready while Amma speaks.
-      void whisperClient.ensureLoaded().catch(() => {
-        // Error surfaced cleanly via modelState
+      await captureStart({
+        language: languageRef.current,
+        silenceHangoverMs: 850,
+        onTranscribed: (result) =>
+          handleTranscribed(result, sessionId, mode),
+        onShortAudio: async () => {
+          if (loopSessionRef.current !== sessionId) return;
+          if (loopActiveRef.current && emptyRetryCountRef.current < 2) {
+            emptyRetryCountRef.current += 1;
+            setVoiceHint("Didn't catch that — listening again...");
+            await beginListeningRef.current?.(sessionId, mode);
+            return;
+          }
+          setOrbState("idle");
+          setLoopActive(false);
+          loopActiveRef.current = false;
+          setVoiceHint("No speech captured — tap the mic orb to talk.");
+        },
+        onEmptyTranscript: async () => {
+          if (loopSessionRef.current !== sessionId) return;
+          if (loopActiveRef.current && emptyRetryCountRef.current < 2) {
+            emptyRetryCountRef.current += 1;
+            setVoiceHint("Could not hear clearly — listening again...");
+            await beginListeningRef.current?.(sessionId, mode);
+            return;
+          }
+          setOrbState("idle");
+          setLoopActive(false);
+          loopActiveRef.current = false;
+          setVoiceHint(
+            "No clear speech heard — tap the mic orb or type below."
+          );
+        },
+        onNoSpeechTimeout: () => {
+          if (loopSessionRef.current !== sessionId) return;
+          setOrbState("idle");
+          setLoopActive(false);
+          loopActiveRef.current = false;
+          setVoiceHint("No speech heard — tap the mic orb whenever ready.");
+        },
+        onError: (err) => {
+          if (loopSessionRef.current !== sessionId) return;
+          setOrbState("idle");
+          setLoopActive(false);
+          loopActiveRef.current = false;
+          const msg = err.message || "Microphone access failed.";
+          setVoiceHint(
+            msg.toLowerCase().includes("denied") ||
+              msg.toLowerCase().includes("notallowed")
+              ? "Mic permission blocked — allow microphone in browser or type below."
+              : msg
+          );
+        },
       });
-
-      try {
-        const session = await startMicCapture({
-          silenceHangoverMs: 850,
-          onLevel: (level) => {
-            if (loopSessionRef.current === sessionId) {
-              setMicLevel(level);
-            }
-          },
-          onAutoSilence: (result) => {
-            if (micSessionRef.current === session) {
-              micSessionRef.current = null;
-            }
-            if (loopSessionRef.current === sessionId) {
-              void handleCapturedAudio(result.audio, sessionId, mode);
-            }
-          },
-          onNoSpeechTimeout: () => {
-            if (micSessionRef.current === session) {
-              micSessionRef.current = null;
-            }
-            if (loopSessionRef.current !== sessionId) return;
-            setOrbState("idle");
-            setLoopActive(false);
-            loopActiveRef.current = false;
-            setVoiceHint("No speech heard — tap the mic orb whenever ready.");
-          },
-          onError: (err) => {
-            if (micSessionRef.current === session) {
-              micSessionRef.current = null;
-            }
-            if (loopSessionRef.current !== sessionId) return;
-            setOrbState("idle");
-            setLoopActive(false);
-            loopActiveRef.current = false;
-            setVoiceHint(err.message);
-          },
-        });
-
-        if (loopSessionRef.current !== sessionId) {
-          session.cancel();
-          return;
-        }
-        micSessionRef.current = session;
-      } catch (err) {
-        if (loopSessionRef.current !== sessionId) return;
-        setOrbState("idle");
-        setLoopActive(false);
-        loopActiveRef.current = false;
-        const msg =
-          err instanceof Error ? err.message : "Microphone access failed.";
-        setVoiceHint(
-          msg.toLowerCase().includes("denied") ||
-            msg.toLowerCase().includes("notallowed")
-            ? "Mic permission blocked — allow microphone in Brave or type below."
-            : msg
-        );
-      }
     },
-    [handleCapturedAudio]
+    [captureStart, handleTranscribed]
   );
 
   beginListeningRef.current = beginListening;
 
   const startCheckIn = useCallback(async () => {
     cancelAllMedia();
-    unlockAudioElement();
+    playbackUnlock();
     const sessionId = loopSessionRef.current;
     emptyRetryCountRef.current = 0;
     const greeting = getCheckinGreeting(languageRef.current);
@@ -789,7 +401,6 @@ export function useWatchVoice({
       actions: [],
     });
 
-    // Ensure server-side Gemini STT client is ready while Guardio greets Amma.
     const modelWarmup = whisperClient.ensureLoaded();
 
     void guardioApi
@@ -824,13 +435,13 @@ export function useWatchVoice({
     beginListening,
     cancelAllMedia,
     onRefreshAll,
+    playbackUnlock,
     speakTextAsync,
-    unlockAudioElement,
   ]);
 
   const triggerSosFall = useCallback(async () => {
     cancelAllMedia();
-    unlockAudioElement();
+    playbackUnlock();
     const sessionId = loopSessionRef.current;
     emptyRetryCountRef.current = 0;
     const sosPrompt = getSosPrompt(languageRef.current);
@@ -859,7 +470,9 @@ export function useWatchVoice({
       }
       await onRefreshAll(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send fall event.");
+      setError(
+        err instanceof Error ? err.message : "Failed to send fall event."
+      );
     }
 
     if (loopSessionRef.current !== sessionId) return;
@@ -896,24 +509,18 @@ export function useWatchVoice({
     beginListening,
     cancelAllMedia,
     onRefreshAll,
+    playbackUnlock,
     speakTextAsync,
-    unlockAudioElement,
   ]);
 
   const tapToSend = useCallback(async () => {
-    if (orbState !== "listening" || !micSessionRef.current) return;
-    const sessionId = loopSessionRef.current;
-    const activeSession = micSessionRef.current;
-    micSessionRef.current = null;
-
-    const result = await activeSession.stop();
-    if (loopSessionRef.current !== sessionId) return;
-    await handleCapturedAudio(result.audio, sessionId, watchModeRef.current);
-  }, [handleCapturedAudio, orbState]);
+    if (orbState !== "listening") return;
+    await captureStopAndTranscribe();
+  }, [captureStopAndTranscribe, orbState]);
 
   const startTalkOrToggleOrb = useCallback(async () => {
     if (orbState === "thinking" || orbState === "transcribing") return;
-    unlockAudioElement();
+    playbackUnlock();
 
     if (orbState === "speaking") {
       stopSpeaking();
@@ -953,9 +560,9 @@ export function useWatchVoice({
     beginListening,
     cancelAllMedia,
     orbState,
+    playbackUnlock,
     stopSpeaking,
     tapToSend,
-    unlockAudioElement,
   ]);
 
   const endLoop = useCallback(() => {
@@ -973,12 +580,9 @@ export function useWatchVoice({
         return;
       }
 
-      if (micSessionRef.current) {
-        micSessionRef.current.cancel();
-        micSessionRef.current = null;
-      }
+      captureCancel();
       stopSpeaking();
-      unlockAudioElement();
+      playbackUnlock();
       const sessionId = (loopSessionRef.current += 1);
       const currentMode = watchModeRef.current;
 
@@ -1035,7 +639,14 @@ export function useWatchVoice({
         );
       }
     },
-    [onRefreshAll, orbState, speakTextAsync, stopSpeaking, unlockAudioElement]
+    [
+      captureCancel,
+      onRefreshAll,
+      orbState,
+      playbackUnlock,
+      speakTextAsync,
+      stopSpeaking,
+    ]
   );
 
   const quickImOkay = useCallback(async () => {
@@ -1053,11 +664,11 @@ export function useWatchVoice({
       if (next) {
         stopSpeaking();
       } else {
-        unlockAudioElement();
+        playbackUnlock();
       }
       return next;
     });
-  }, [stopSpeaking, unlockAudioElement]);
+  }, [playbackUnlock, stopSpeaking]);
 
   return {
     orbState,
