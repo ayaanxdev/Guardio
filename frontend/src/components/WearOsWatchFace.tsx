@@ -252,14 +252,14 @@ export function WearOsWatchFace({
                 )}
               </div>
 
-              {/* First-Run Offline Whisper Model Progress Bar */}
+              {/* Server-Side Gemini STT Status Bar */}
               {showModelBar && (
                 <div className="relative z-10 w-full rounded-xl border border-sky-500/30 bg-zinc-900/95 px-3 py-1.5">
                   <div className="flex items-center justify-between text-[10px] font-medium text-sky-200">
                     <span>
                       {modelState.status === "error"
-                        ? "Voice model error"
-                        : "Loading offline voice model..."}
+                        ? "Voice transcription error"
+                        : "Preparing Gemini voice STT..."}
                     </span>
                     <span className="font-mono tabular-nums">{modelState.progress}%</span>
                   </div>
@@ -364,10 +364,7 @@ export function WearOsWatchFace({
                 <p className="mt-1 text-[11px] font-semibold tracking-wide text-zinc-100">
                   {orbState === "idle" && "Tap to talk"}
                   {orbState === "listening" && "Listening… auto-sends"}
-                  {orbState === "transcribing" &&
-                    (modelState.backend === "gemini"
-                      ? "Transcribing voice…"
-                      : "Transcribing on device…")}
+                  {orbState === "transcribing" && "Transcribing voice…"}
                   {orbState === "thinking" && "Guardio thinking…"}
                   {orbState === "speaking" && "Speaking…"}
                 </p>

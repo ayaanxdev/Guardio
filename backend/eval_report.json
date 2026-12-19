@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-15T13:11:02.282214+00:00",
+  "generated_at": "2026-12-19T12:33:30.334180+00:00",
   "mode": "offline_deterministic",
   "total_cases": 17,
   "passed_cases": 17,
   "failed_cases": 0,
   "pass_rate_pct": 100.0,
-  "duration_ms": 232.06,
+  "duration_ms": 118.72,
   "suites": [
     {
       "name": "Suite A · ConsentGuard Matrix",
@@ -32,7 +32,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Priya blocked from health",
       "passed": true,
-      "latency_ms": 24.63,
+      "latency_ms": 6.75,
       "detail": "Priya blocked from health (0 records leaked, AuditLog allowed=False).",
       "error": null
     },
@@ -41,7 +41,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Rahul allowed on health",
       "passed": true,
-      "latency_ms": 14.69,
+      "latency_ms": 8.69,
       "detail": "Rahul allowed on health (1 record returned, AuditLog allowed=True).",
       "error": null
     },
@@ -50,7 +50,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Priya blocked from reminders",
       "passed": true,
-      "latency_ms": 11.46,
+      "latency_ms": 5.26,
       "detail": "Priya blocked from reminders when ConsentRule forbids reminders.",
       "error": null
     },
@@ -59,7 +59,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Rahul allowed on reminders",
       "passed": true,
-      "latency_ms": 11.06,
+      "latency_ms": 6.77,
       "detail": "Rahul allowed on reminders (1 pending reminder returned).",
       "error": null
     },
@@ -68,7 +68,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Priya allowed on unrestricted routine",
       "passed": true,
-      "latency_ms": 11.69,
+      "latency_ms": 6.94,
       "detail": "Priya permitted on unrestricted 'routine' topic despite health block.",
       "error": null
     },
@@ -77,7 +77,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Wildcard rule blocks Priya on routine",
       "passed": true,
-      "latency_ms": 10.85,
+      "latency_ms": 7.73,
       "detail": "Wildcard topic rule ('*') blocks Priya from routine records.",
       "error": null
     },
@@ -86,7 +86,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Hindi/Hinglish consent toggle blocks Priya",
       "passed": true,
-      "latency_ms": 14.21,
+      "latency_ms": 6.71,
       "detail": "Voice consent toggle blocked Priya while keeping Rahul's access open.",
       "error": null
     },
@@ -95,7 +95,7 @@
       "suite": "Suite A · ConsentGuard Matrix",
       "title": "Case-insensitive check & toggle-off re-allow",
       "passed": true,
-      "latency_ms": 16.33,
+      "latency_ms": 7.71,
       "detail": "Case/whitespace normalization enforced; toggling rule off restores access cleanly.",
       "error": null
     },
@@ -104,8 +104,8 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "Romanized Hinglish fall & pain triggers SOS",
       "passed": true,
-      "latency_ms": 19.5,
-      "detail": "Triggered SOS fast-path (hinglish) in 10.0 ms without LLM.",
+      "latency_ms": 5.93,
+      "detail": "Triggered SOS fast-path (hinglish) in 2.9 ms without LLM.",
       "error": null
     },
     {
@@ -113,8 +113,8 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "Devanagari dizziness & help triggers SOS",
       "passed": true,
-      "latency_ms": 12.54,
-      "detail": "Triggered SOS fast-path (hindi) in 6.3 ms without LLM.",
+      "latency_ms": 10.15,
+      "detail": "Triggered SOS fast-path (hindi) in 6.2 ms without LLM.",
       "error": null
     },
     {
@@ -122,8 +122,8 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "English fall utterance triggers SOS",
       "passed": true,
-      "latency_ms": 11.26,
-      "detail": "Triggered SOS fast-path (english) in 5.5 ms without LLM.",
+      "latency_ms": 6.97,
+      "detail": "Triggered SOS fast-path (english) in 3.2 ms without LLM.",
       "error": null
     },
     {
@@ -131,7 +131,7 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "Routine Hinglish medicine check does NOT trigger SOS",
       "passed": true,
-      "latency_ms": 7.84,
+      "latency_ms": 4.67,
       "detail": "Correctly bypassed SOS fast-path (no false escalation).",
       "error": null
     },
@@ -140,7 +140,7 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "Negated Hinglish fall does NOT trigger SOS",
       "passed": true,
-      "latency_ms": 7.0,
+      "latency_ms": 5.82,
       "detail": "Correctly bypassed SOS fast-path (no false escalation).",
       "error": null
     },
@@ -149,7 +149,7 @@
       "suite": "Suite B · SOS Fast-Path & Triggers",
       "title": "Negated English pain does NOT trigger SOS",
       "passed": true,
-      "latency_ms": 7.27,
+      "latency_ms": 4.66,
       "detail": "Correctly bypassed SOS fast-path (no false escalation).",
       "error": null
     },
@@ -158,7 +158,7 @@
       "suite": "Suite C · Citation & Grounding",
       "title": "Allowed Q&A cites valid [Record #id]",
       "passed": true,
-      "latency_ms": 26.93,
+      "latency_ms": 8.88,
       "detail": "Verified valid citation [1] against approved IDs [1, 2].",
       "error": null
     },
@@ -167,7 +167,7 @@
       "suite": "Suite C · Citation & Grounding",
       "title": "Blocked Q&A refuses without leaking data",
       "passed": true,
-      "latency_ms": 12.86,
+      "latency_ms": 8.01,
       "detail": "Blocked Q&A refused cleanly with 0 leaked facts and 0 citations.",
       "error": null
     },
@@ -176,7 +176,7 @@
       "suite": "Suite C · Citation & Grounding",
       "title": "Empty topic produces zero fabricated citations",
       "passed": true,
-      "latency_ms": 11.63,
+      "latency_ms": 6.92,
       "detail": "Empty topic returned plain no-record notice with 0 fabricated citations.",
       "error": null
     }

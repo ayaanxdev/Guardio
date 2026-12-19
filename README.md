@@ -2,6 +2,18 @@
 
 **Guardio** is a quiet-by-default, voice-first elder-care AI companion designed for Indian households. Instead of constant surveillance or complex mobile UIs, Guardio gives elderly parents (**Amma**) a warm **Hindi, Hinglish, and Indian English** voice experience across a Wear OS watch interface and a large-touch tablet view, while giving family caregivers (**Rahul**, **Priya**) **evidence-only Q&A**, **calm tiered escalations**, and **deterministic intra-family privacy controls**.
 
+<!-- DEMO_GIF_PLACEHOLDER: Add demo GIF here once recorded, e.g. ![Guardio Demo](docs/assets/demo.gif) -->
+> **Media Placeholder:** Demo GIF coming soon (`docs/assets/demo.gif`).
+
+---
+
+## Disclaimer (Non-Medical & Non-Emergency Service)
+
+> **Important:** Guardio is a prototype software companion for family coordination and convenience. It is **not a medical device**, does **not** provide medical advice, diagnosis, or treatment, and is **not an emergency dispatch service**.
+>
+> - **Verify medications:** Always verify medicine names, timings, and dosages with a qualified doctor, pharmacist, or original prescription before taking or administering any medication—even when using the medicine-strip helper.
+> - **Real emergencies:** Do **not** rely solely on Guardio during a fall, chest pain, breathing trouble, or other urgent situation. Call **`112`** (India's national emergency number) or your local emergency services immediately.
+
 ---
 
 ## Why Guardio? (Problem Statement)
@@ -13,6 +25,9 @@
 ---
 
 ## System Architecture
+
+<!-- ARCHITECTURE_DIAGRAM_PLACEHOLDER: Add exported architecture diagram image here once ready, e.g. ![Guardio Architecture](docs/assets/architecture.png) -->
+> **Diagram Placeholder:** High-resolution architecture diagram image coming soon (`docs/assets/architecture.png`). Interactive Mermaid overview below:
 
 ```mermaid
 flowchart TD
@@ -118,37 +133,69 @@ Guardio/
 
 ---
 
-## Quickstart & Verification (Windows PowerShell)
+## Quickstart & Verification
 
 ### 1. Environment Configuration
-Ensure `backend/.env` contains your API keys (`GEMINI_API_KEY` and/or `NVIDIA_API_KEY`).
+Copy `backend/.env.example` to `backend/.env` and fill in your API keys (`GEMINI_API_KEY` and/or `NVIDIA_API_KEY`) and `DEVICE_API_KEY`.
 
-### 2. Run Backend (`uvicorn`)
-Open PowerShell terminal #1:
+### 2. Backend & Frontend Setup
+
+#### Windows PowerShell
 ```powershell
+# Terminal 1 — Backend
 cd backend
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
-```
+Copy-Item .env.example .env   # then add your API keys
+uv sync                       # or: python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+uv run python -m uvicorn main:app --reload --port 8000
 
-### 3. Run Frontend (`npm run dev`)
-Open PowerShell terminal #2:
-```powershell
+# Terminal 2 — Frontend
 cd frontend
 npm install
 npm run dev
 ```
+
+#### macOS / Linux
+```bash
+# Terminal 1 — Backend
+cd backend
+cp .env.example .env          # then add your API keys
+uv sync                       # or: python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+uv run python -m uvicorn main:app --reload --port 8000
+
+# Terminal 2 — Frontend
+cd frontend
+npm install
+npm run dev
+```
+
 Open `http://localhost:5173` (or `http://localhost:5173/watch` for standalone Wear OS mode).
 
-### 4. Run Automated Evals, Tests, and Production Build
+### 3. Automated Evals, Tests & Production Build
+
+#### Windows PowerShell
 ```powershell
 # Refresh backend/eval_report.json (17 deterministic checks)
 cd backend
-.\.venv\Scripts\python.exe eval_guardio.py
+uv run python eval_guardio.py
 
 # Run pytest regression suite
-.\.venv\Scripts\python.exe -m pytest tests\test_consent.py tests\test_voice_and_language.py tests\test_llm_router.py
+uv run python -m pytest
 
 # Verify TypeScript + Vite production bundle
 cd ..\frontend
+npm run build
+```
+
+#### macOS / Linux
+```bash
+# Refresh backend/eval_report.json (17 deterministic checks)
+cd backend
+uv run python eval_guardio.py
+
+# Run pytest regression suite
+uv run python -m pytest
+
+# Verify TypeScript + Vite production bundle
+cd ../frontend
 npm run build
 ```

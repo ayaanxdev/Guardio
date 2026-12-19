@@ -6,4 +6,5 @@ openai
 python-dotenv
 httpx
 python-multipart
+edge-tts
 pytest

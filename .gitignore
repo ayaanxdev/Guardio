@@ -1,18 +1,24 @@
-.env
-*.db
-.venv/
-__pycache__/
-node_modules/
+# Environment & secrets
 .env
 **/.env
+
+# Local databases
 *.db
 *.sqlite
 *.sqlite3
+
+# Python
 .venv/
 venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Node / Frontend
 node_modules/
 frontend/dist/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# OS
 .DS_Store

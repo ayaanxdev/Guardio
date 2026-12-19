@@ -25,6 +25,6 @@
 
 - **Never edit `backend/.env`**: Keep environment files and secrets untouched.
 - **Never start dev servers inside agent shells**: Do not run `uvicorn` or `npm run dev` in agent terminal commands (the user runs them externally).
-- **Never import native audio DLLs**: Do NOT import `faster-whisper`, `av`, or `pydub`. Browser audio capture and transcription use the local Web Worker (`frontend/src/workers/whisperWorker.ts`) and backend TTS uses `edge-tts` in memory.
+- **Never import native audio DLLs**: Do NOT import `faster-whisper`, `av`, or `pydub`. Browser captures compact 16kHz PCM16 WAV audio, backend transcribes it via server-side Gemini STT (`POST /api/voice/transcribe`), and backend TTS uses `edge-tts` in memory.
 - **Keep `ConsentGuard` deterministic in Python**: Enforce all privacy/consent rules in `backend/consent_guard.py` before any LLM prompt or context receives restricted health, mood, or reminder records.
-- **No new dependencies without explicit approval**: Use existing installed packages (`openai`, `edge-tts`, `sqlmodel`, `fastapi`, `@huggingface/transformers`, `lucide-react`, etc.).
+- **No new dependencies without explicit approval**: Use existing installed packages (`openai`, `edge-tts`, `sqlmodel`, `fastapi`, `lucide-react`, etc.).

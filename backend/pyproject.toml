@@ -1,0 +1,27 @@
+[project]
+name = "guardio-backend"
+version = "1.0.0"
+description = "FastAPI backend for Guardio, a quiet-by-default voice-first elder-care companion."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "sqlmodel",
+    "apscheduler",
+    "openai",
+    "python-dotenv",
+    "httpx",
+    "python-multipart",
+    "edge-tts",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

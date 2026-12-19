@@ -586,7 +586,7 @@ export function AmmaTabletView({
       setVoiceStatusHint(null);
       setChatError(null);
 
-      // Warm up local Whisper worker while listening.
+      // Keep STT client state ready while listening (server-side Gemini STT).
       void whisperClient.ensureLoaded().catch(() => {
         // surfaced cleanly via modelState
       });
@@ -880,14 +880,14 @@ export function AmmaTabletView({
             </div>
           </div>
 
-          {/* Whisper first-run download bar (only shown while loading/error) */}
+          {/* Voice STT status banner (only shown while initializing/error) */}
           {(modelState.status === "loading" || modelState.status === "error") && (
             <div className="mb-3 rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-medium text-sky-900">
               <div className="flex items-center justify-between">
                 <span>
                   {modelState.status === "error"
-                    ? `Offline voice model error: ${modelState.error ?? "failed"}`
-                    : "Offline Hindi/English voice model load ho raha hai..."}
+                    ? `Voice transcription error: ${modelState.error ?? "failed"}`
+                    : "Gemini voice transcription ready ho raha hai..."}
                 </span>
                 <span className="tabular-nums font-bold">
                   {modelState.progress}%

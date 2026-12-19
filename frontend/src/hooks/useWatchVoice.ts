@@ -702,7 +702,7 @@ export function useWatchVoice({
       setError(null);
       setOrbState("listening");
 
-      // Warm up Whisper in background while Amma speaks so transcription is instant.
+      // Ensure server-side Gemini STT client is ready while Amma speaks.
       void whisperClient.ensureLoaded().catch(() => {
         // Error surfaced cleanly via modelState
       });
@@ -789,7 +789,7 @@ export function useWatchVoice({
       actions: [],
     });
 
-    // Begin loading local Whisper model in parallel while Guardio greets Amma.
+    // Ensure server-side Gemini STT client is ready while Guardio greets Amma.
     const modelWarmup = whisperClient.ensureLoaded();
 
     void guardioApi
@@ -812,7 +812,7 @@ export function useWatchVoice({
         setVoiceHint(
           err instanceof Error
             ? err.message
-            : "Could not load offline Whisper model."
+            : "Could not initialize Gemini voice transcription."
         );
       }
       return;
@@ -884,7 +884,7 @@ export function useWatchVoice({
         setVoiceHint(
           err instanceof Error
             ? err.message
-            : "Could not load offline Whisper model."
+            : "Could not initialize Gemini voice transcription."
         );
       }
       return;
@@ -942,7 +942,7 @@ export function useWatchVoice({
       setVoiceHint(
         err instanceof Error
           ? err.message
-          : "Could not load offline Whisper model."
+          : "Could not initialize Gemini voice transcription."
       );
       return;
     }
