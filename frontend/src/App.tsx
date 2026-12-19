@@ -64,10 +64,14 @@ export function App() {
 
   const refreshAll = useCallback(
     async (withContext = false) => {
+      const statusActor =
+        pathname !== "/watch" && (activeTab === "Rahul" || activeTab === "Priya")
+          ? activeTab
+          : undefined;
       try {
         const [healthRes, statusRes, parentRes] = await Promise.all([
           guardioApi.getHealth(),
-          guardioApi.getFamilyStatus(),
+          guardioApi.getFamilyStatus(statusActor),
           guardioApi.getParentState(),
         ]);
         setApiOnline(healthRes.status === "ok");
@@ -81,7 +85,7 @@ export function App() {
         await fetchContext(activeMember);
       }
     },
-    [activeMember, activeTab, fetchContext]
+    [activeMember, activeTab, fetchContext, pathname]
   );
 
   // Keep /watch route synced with browser back/forward navigation

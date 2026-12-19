@@ -12,6 +12,7 @@ from openai import OpenAI, OpenAIError
 
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+RECORD_CITATION_RE = re.compile(r"\[Record\s*#(\d+)\]", re.IGNORECASE)
 HINGLISH_WORDS_RE = re.compile(
     r"\b(kya|hai|hoon|nahi|dard|dawai|theek|mujhe|kaise|aaj|uth|gir|gayi|gaya|"
     r"paani|khana|beta|amma|bachao|madad|chakkar|chot|raha|rahi)\b",
@@ -620,7 +621,8 @@ class LLMRouter:
                     "You are Guardio's family evidence assistant. Answer ONLY using the "
                     "provided JSON records. Do NOT guess or invent any fact outside these "
                     "records. If the records do not answer the question, say so plainly. "
-                    "Cite record IDs you relied on."
+                    "Cite every record ID you relied on using the exact format [Record #id] "
+                    "(for example, [Record #1])."
                 ),
             },
             {
@@ -644,7 +646,14 @@ class LLMRouter:
             max_tokens=QA_MAX_TOKENS,
         )
         answer = (response.choices[0].message.content or "").strip()
-        cited_ids = [r["id"] for r in records if r.get("id") is not None]
+        approved_ids = {int(r["id"]) for r in records if r.get("id") is not None}
+        cited_ids: list[int] = []
+        seen_ids: set[int] = set()
+        for raw_id in RECORD_CITATION_RE.findall(answer):
+            rec_id = int(raw_id)
+            if rec_id in approved_ids and rec_id not in seen_ids:
+                seen_ids.add(rec_id)
+                cited_ids.append(rec_id)
         return {
             "status": "ok",
             "answer": answer,

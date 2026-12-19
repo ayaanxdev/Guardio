@@ -88,13 +88,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Guardio API", version="0.2.0", lifespan=lifespan)
 
+_DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-    ],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -321,12 +324,80 @@ def _serialize_watch_turn(turn: WatchTurn) -> dict[str, Any]:
     }
 
 
+_HEALTH_RESTRICTED_SOURCES = frozenset({"watch_sos", "watch_checkin"})
+_HEALTH_RESTRICTED_BADGES = frozenset(
+    {"Health Note Logged", "Family Escalated", "Wellbeing Confirmed"}
+)
+_REMINDER_RESTRICTED_BADGES = frozenset({"Reminder Set"})
+_HEALTH_KEYWORD_RE = re.compile(
+    r"\b(?:bp|blood\s+pressure|sugar|dawai|medicine|tablet|goli|doctor|pain|dard|chakkar)\b",
+    re.IGNORECASE,
+)
+
+_MAX_MEDICINE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+_ALLOWED_MEDICINE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_MAX_VOICE_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+_DEMO_MODE_DISABLED_VALUES = frozenset({"false", "0", "no", "off"})
+
+
+def _require_demo_mode() -> None:
+    """Block demo-only endpoints when DEMO_MODE is explicitly disabled."""
+    raw = os.getenv("DEMO_MODE", "true").strip().lower()
+    if raw in _DEMO_MODE_DISABLED_VALUES:
+        raise HTTPException(
+            status_code=403,
+            detail="Demo endpoints are disabled (DEMO_MODE=false).",
+        )
+
+
+def _should_redact_watch_turn(
+    turn: dict[str, Any], health_allowed: bool, reminders_allowed: bool
+) -> bool:
+    badges = set(turn.get("tool_badges") or [])
+    if not health_allowed:
+        source = str(turn.get("source") or "").strip().lower()
+        text = str(turn.get("text") or "")
+        if (
+            source in _HEALTH_RESTRICTED_SOURCES
+            or bool(badges & _HEALTH_RESTRICTED_BADGES)
+            or _is_sos_emergency(text)
+            or bool(_HEALTH_KEYWORD_RE.search(text))
+        ):
+            return True
+    if not reminders_allowed and bool(badges & _REMINDER_RESTRICTED_BADGES):
+        return True
+    return False
+
+
 def _get_recent_watch_turns(session: Session, limit: int = 30) -> list[dict[str, Any]]:
     rows = session.exec(
         select(WatchTurn).order_by(WatchTurn.id.desc()).limit(limit)
     ).all()
     rows.reverse()
     return [_serialize_watch_turn(t) for t in rows]
+
+
+def _get_watch_transcript_for_actor(
+    session: Session, limit: int = 30, actor: str | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Return recent watch turns, deterministically redacted when actor is provided."""
+    turns = _get_recent_watch_turns(session, limit=limit)
+    clean_actor = (actor or "").strip()
+    if not clean_actor:
+        return turns, False
+
+    guard = ConsentGuard(session)
+    health_allowed = guard.is_allowed(clean_actor, "health")
+    reminders_allowed = guard.is_allowed(clean_actor, "reminders")
+    if health_allowed and reminders_allowed:
+        return turns, False
+
+    filtered = [
+        turn
+        for turn in turns
+        if not _should_redact_watch_turn(turn, health_allowed, reminders_allowed)
+    ]
+    return filtered, len(filtered) < len(turns)
 
 
 def _execute_parent_tool(
@@ -625,6 +696,11 @@ async def voice_transcribe(
         raw_bytes = await upload.read()
         if not raw_bytes:
             raise HTTPException(status_code=400, detail="Empty audio upload.")
+        if len(raw_bytes) > _MAX_VOICE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Audio upload exceeds the 10 MB limit.",
+            )
         encoded_wav = base64.b64encode(raw_bytes).decode("ascii")
     else:
         try:
@@ -637,9 +713,26 @@ async def voice_transcribe(
         raw_b64 = str(payload.get("audio_base64") or payload.get("wav_base64") or "").strip()
         if raw_b64.startswith("data:") and "," in raw_b64:
             raw_b64 = raw_b64.split(",", 1)[1]
-        if not raw_b64:
+        compact_b64 = re.sub(r"\s+", "", raw_b64)
+        if not compact_b64:
             raise HTTPException(status_code=400, detail="Empty audio payload.")
-        encoded_wav = raw_b64
+        if len(compact_b64) > ((_MAX_VOICE_UPLOAD_BYTES * 4) // 3) + 64:
+            raise HTTPException(
+                status_code=413,
+                detail="Audio upload exceeds the 10 MB limit.",
+            )
+        try:
+            decoded_audio = base64.b64decode(compact_b64, validate=False)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 audio payload.") from exc
+        if not decoded_audio:
+            raise HTTPException(status_code=400, detail="Empty audio payload.")
+        if len(decoded_audio) > _MAX_VOICE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Audio upload exceeds the 10 MB limit.",
+            )
+        encoded_wav = compact_b64
 
     stt_model = getattr(router, "gemini_fast_model", "gemini-3.5-flash-lite")
     try:
@@ -906,12 +999,15 @@ def parent_turn(
 @app.get("/api/watch/transcript")
 def watch_transcript(
     limit: int = 30,
+    actor: str | None = None,
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
     """Return recent watch voice turns for the live Family Dashboard transcript."""
     clamped = max(1, min(limit, 100))
-    turns = _get_recent_watch_turns(session, limit=clamped)
-    return {"turns": turns}
+    turns, redacted = _get_watch_transcript_for_actor(
+        session, limit=clamped, actor=actor
+    )
+    return {"turns": turns, "watch_transcript_redacted": redacted}
 
 
 @app.post("/api/watch/transcript")
@@ -949,12 +1045,23 @@ async def parent_medicine_scan(
 ) -> dict[str, Any]:
     """Read an uploaded medicine strip photo via GEMINI_FAST_MODEL with NVIDIA Vision fallback."""
     started = time.perf_counter()
+    mime_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if mime_type not in _ALLOWED_MEDICINE_MIME_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported image format. Please upload JPEG, PNG, or WebP.",
+        )
+
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty image upload.")
+    if len(raw_bytes) > _MAX_MEDICINE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image upload exceeds the 5 MB limit.",
+        )
 
     encoded = base64.b64encode(raw_bytes).decode("ascii")
-    mime_type = file.content_type or "image/jpeg"
     try:
         result = router.scan_medicine_strip(
             image_base64=encoded, mime_type=mime_type, question=question
@@ -1175,20 +1282,24 @@ def family_context(
 
 
 @app.get("/api/family/status")
-def family_status(session: Session = Depends(get_session)) -> dict[str, Any]:
+def family_status(
+    actor: str | None = None,
+    session: Session = Depends(get_session),
+) -> dict[str, Any]:
     """Quiet-by-default family view; shows active escalation, watch transcript, and 112 on alerts."""
     active = session.exec(
         select(Escalation)
         .where(Escalation.status != "resolved")
         .order_by(Escalation.id.desc())
     ).first()
-    turns = _get_recent_watch_turns(session, limit=30)
+    turns, redacted = _get_watch_transcript_for_actor(session, limit=30, actor=actor)
     if active is None:
         return {
             "mode": "quiet",
             "escalation": None,
             "emergency_number": "112",
             "watch_transcript": turns,
+            "watch_transcript_redacted": redacted,
         }
 
     return {
@@ -1197,6 +1308,7 @@ def family_status(session: Session = Depends(get_session)) -> dict[str, Any]:
         "contacts": CONTACTS,
         "emergency_number": "112",
         "watch_transcript": turns,
+        "watch_transcript_redacted": redacted,
     }
 
 
@@ -1285,6 +1397,7 @@ def demo_fast_forward(
     session: Session = Depends(get_session),
 ) -> dict[str, Any]:
     """Advance active escalation timeouts immediately for demo walkthroughs."""
+    _require_demo_mode()
     seconds = body.seconds if body is not None else 60
     active = session.exec(
         select(Escalation).where(
@@ -1447,6 +1560,7 @@ def eval_run_suite() -> dict[str, Any]:
 @app.post("/api/demo/reset")
 def demo_reset(session: Session = Depends(get_session)) -> dict[str, Any]:
     """Wipe operational tables and seed a clean demo day."""
+    _require_demo_mode()
     for model in (AuditLog, ConsentRule, Escalation, Memory, Reminder, WatchTurn):
         session.exec(delete(model))
     session.commit()

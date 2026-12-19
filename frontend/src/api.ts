@@ -52,8 +52,9 @@ export const guardioApi = {
     return requestJson<HealthCheckResponse>("/api/health");
   },
 
-  getFamilyStatus(): Promise<FamilyStatusResponse> {
-    return requestJson<FamilyStatusResponse>("/api/family/status");
+  getFamilyStatus(actor?: string): Promise<FamilyStatusResponse> {
+    const query = actor ? `?actor=${encodeURIComponent(actor)}` : "";
+    return requestJson<FamilyStatusResponse>(`/api/family/status${query}`);
   },
 
   getFamilyContext(actor: FamilyMember): Promise<FamilyContextResponse> {

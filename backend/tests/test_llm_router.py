@@ -179,7 +179,7 @@ def test_family_evidence_qa_defaults_gemini_and_supports_nvidia_with_no_thinking
     router.gemini_api_key = "test-gemini-key"
     router.api_key = "test-nvidia-key"
     router._gemini_client = FakeOpenAIClient(  # type: ignore[assignment]
-        lambda **kw: (gemini_calls.append(kw), _make_response("Gemini QA [1]"))[1]
+        lambda **kw: (gemini_calls.append(kw), _make_response("Gemini QA [Record #1]"))[1]
     )
 
     def nvidia_handler(**kw: Any) -> Any:
@@ -188,7 +188,7 @@ def test_family_evidence_qa_defaults_gemini_and_supports_nvidia_with_no_thinking
             raise llm_router_module.LLMUnavailableError(
                 "400 unsupported extra_body chat_template_kwargs"
             )
-        return _make_response("Nvidia QA [1]")
+        return _make_response("Nvidia QA [Record #1]")
 
     router._client = FakeOpenAIClient(nvidia_handler)  # type: ignore[assignment]
 
@@ -200,6 +200,8 @@ def test_family_evidence_qa_defaults_gemini_and_supports_nvidia_with_no_thinking
     default_res = router.family_evidence_qa("Rahul", "BP kaisa tha?", guard_ok)
     assert default_res["provider_used"] == "gemini"
     assert default_res["model_used"] == router.gemini_qa_model
+    assert default_res["cited_record_ids"] == [1]
+    assert "[Record #id]" in gemini_calls[0]["messages"][0]["content"]
     assert gemini_calls[0]["reasoning_effort"] == "minimal"
     assert gemini_calls[0]["max_tokens"] == 180
     assert len(gemini_calls) == 1
@@ -210,6 +212,7 @@ def test_family_evidence_qa_defaults_gemini_and_supports_nvidia_with_no_thinking
     )
     assert nvidia_res["provider_used"] == "nvidia"
     assert nvidia_res["model_used"] == router.judge_model
+    assert nvidia_res["cited_record_ids"] == [1]
     assert len(nvidia_calls) == 2
     assert nvidia_calls[0]["max_tokens"] == 180
     assert nvidia_calls[0]["extra_body"] == {
@@ -230,7 +233,7 @@ def test_endpoints_emit_additive_routing_metadata() -> None:
     router = llm_router_module.LLMRouter()
     router.gemini_api_key = "test-gemini-key"
     router._gemini_client = FakeOpenAIClient(  # type: ignore[assignment]
-        lambda **_kw: _make_response("Gemini answer [1]")
+        lambda **_kw: _make_response("Gemini answer [Record #1]")
     )
 
     with Session(engine) as session:
@@ -257,9 +260,34 @@ def test_endpoints_emit_additive_routing_metadata() -> None:
             router=router,
         )
         assert qa_res["status"] == "ok"
+        assert qa_res["cited_record_ids"] == [1]
         assert qa_res["provider_used"] == "gemini"
         assert qa_res["model_used"] == router.gemini_qa_model
         assert qa_res["latency_ms"] >= 0
+
+
+def test_family_evidence_qa_strips_fabricated_and_uncited_records() -> None:
+    router = llm_router_module.LLMRouter()
+    router.gemini_api_key = "test-gemini-key"
+    router._gemini_client = FakeOpenAIClient(  # type: ignore[assignment]
+        lambda **_kw: _make_response(
+            "Morning BP was 126/80 [Record #3]. Hallucinated note [Record #999] "
+            "and repeated citation [Record #3] with valid [Record #1]."
+        )
+    )
+
+    guard_ok = {
+        "status": "ok",
+        "records": [
+            {"id": 1, "category": "health", "content": "Slept well."},
+            {"id": 2, "category": "health", "content": "Uncited lunch note."},
+            {"id": 3, "category": "health", "content": "Morning BP was 126/80."},
+        ],
+    }
+
+    res = router.family_evidence_qa("Rahul", "How is BP?", guard_ok)
+    assert res["status"] == "ok"
+    assert res["cited_record_ids"] == [3, 1]
 
 
 def test_vision_endpoint_requires_non_empty_explanation_before_disclaimer() -> None:

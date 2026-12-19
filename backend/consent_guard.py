@@ -29,6 +29,10 @@ class ConsentGuard:
         )
         return self.session.exec(stmt).first()
 
+    def is_allowed(self, actor: str, topic: str) -> bool:
+        """Return whether actor may access topic without writing an AuditLog row."""
+        return self._find_forbid_rule(actor=actor, topic=topic) is None
+
     def check_access(
         self, actor: str, topic: str, action: str = "read"
     ) -> tuple[bool, str]:

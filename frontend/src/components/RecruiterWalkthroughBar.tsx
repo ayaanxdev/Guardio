@@ -27,7 +27,7 @@ const STEPS: Array<{
   {
     step: 3,
     title: "Inspect Latency & Audit",
-    hint: "14-Case Suite",
+    hint: "17-Case Suite",
   },
 ];
 

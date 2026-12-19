@@ -28,7 +28,6 @@ import type {
   FamilyMember,
   FamilyStatusResponse,
   TopicOption,
-  WatchTurnItem,
 } from "../types";
 import { renderFormattedText } from "../utils/formatText";
 
@@ -124,33 +123,13 @@ export function FamilyDashboard({
   const [qaResult, setQaResult] = useState<FamilyAskResponse | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [polledTranscript, setPolledTranscript] = useState<WatchTurnItem[]>([]);
   const [highlightStep2, setHighlightStep2] = useState(false);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const escalation = familyStatus?.mode === "alert" ? familyStatus.escalation : null;
   const countdown = useCountdownSeconds(escalation?.next_timeout_at);
-  const watchTurns = familyStatus?.watch_transcript ?? polledTranscript;
-
-  useEffect(() => {
-    let active = true;
-    const loadTranscript = async () => {
-      try {
-        const res = await guardioApi.getWatchTranscript(30);
-        if (active) setPolledTranscript(res.turns);
-      } catch {
-        // ignore transient network errors; App.tsx handles offline state
-      }
-    };
-    void loadTranscript();
-    const timer = window.setInterval(() => {
-      void loadTranscript();
-    }, 3000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, []);
+  const watchTurns = familyStatus?.watch_transcript ?? [];
+  const transcriptRedacted = Boolean(familyStatus?.watch_transcript_redacted);
 
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -173,7 +152,6 @@ export function FamilyDashboard({
     setQaResult(null);
     setQaError(null);
     setQuestion("");
-    setPolledTranscript([]);
     setHighlightStep2(false);
   }, [resetEpoch]);
 
@@ -457,6 +435,13 @@ export function FamilyDashboard({
                 Live · 3s
               </span>
             </div>
+
+            {transcriptRedacted && (
+              <div className="mb-2.5 flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                <span>Private health turns hidden by ConsentGuard</span>
+              </div>
+            )}
 
             {watchTurns.length === 0 ? (
               <div className="flex flex-1 min-h-[156px] items-center justify-center rounded-2xl border border-dashed border-[#E5E0D8] bg-[#F7F5F0]/70 p-4 text-center text-xs leading-relaxed text-[#6B655E]">

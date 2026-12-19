@@ -35,6 +35,7 @@ export interface WatchTurnItem {
 
 export interface WatchTranscriptResponse {
   turns: WatchTurnItem[];
+  watch_transcript_redacted?: boolean;
 }
 
 export interface FamilyStatusResponse {
@@ -43,6 +44,7 @@ export interface FamilyStatusResponse {
   contacts?: string[];
   emergency_number: string;
   watch_transcript?: WatchTurnItem[];
+  watch_transcript_redacted?: boolean;
 }
 
 export interface HealthRecord {
