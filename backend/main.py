@@ -88,7 +88,7 @@ async def lifespan(app: FastAPI):
             sched.shutdown(wait=False)
 
 
-app = FastAPI(title="Guardio API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Guardio API", version="1.0.1", lifespan=lifespan)
 
 _DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 _cors_origins = [
